@@ -27,6 +27,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "lcd.h"
 #include <stdio.h>
 
 /* USER CODE END Includes */
@@ -38,6 +39,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define ADC_BUF_LEN        200u  /* 100 sample çifti: [LM35, VREFINT] */
+#define VREFINT_CAL_VALUE  (*(const uint16_t *)0x1FFF7A2AU)  /* 3.3 V'ta fabrika kalibrasyonu */
 
 /* USER CODE END PD */
 
@@ -49,6 +52,9 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
+static uint16_t adc_buf[ADC_BUF_LEN];
+static volatile float   t_raw_c, t_filt_c, vdda_mv;
+static volatile uint8_t tick_flag, sensor_fault;
 
 /* USER CODE END PV */
 
@@ -101,10 +107,31 @@ int main(void)
   MX_TIM3_Init();
   MX_TIM4_Init();
   /* USER CODE BEGIN 2 */
-  char buf[40];
+
+    char buf[96];
     int n = snprintf(buf, sizeof buf, "SYSCLK = %lu Hz\r\n",
                      (unsigned long)HAL_RCC_GetSysClockFreq());
     HAL_UART_Transmit(&huart2, (uint8_t *)buf, (uint16_t)n, 100);
+
+    /* I2C taraması: cevap veren her adresi yaz */
+    for (uint8_t addr = 1; addr < 128; addr++) {
+      if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(addr << 1), 2, 10) == HAL_OK) {
+        n = snprintf(buf, sizeof buf, "I2C cihaz bulundu: 0x%02X\r\n", addr);
+        HAL_UART_Transmit(&huart2, (uint8_t *)buf, (uint16_t)n, 100);
+      }
+    }
+
+    /* LCD: başlat ve ilk yazıyı göster */
+    lcd_init(&hi2c1, 0x27);
+    lcd_set_cursor(0, 0);
+    lcd_print("CoolLoop");
+    lcd_set_cursor(0, 1);
+    lcd_print("EEE461");
+
+    HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, ADC_BUF_LEN);
+    HAL_TIM_Base_Start(&htim3);   /* 1 kHz tetik, ADC'yi başlatır */
+
+
 
   /* USER CODE END 2 */
 
@@ -115,10 +142,36 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  static const char msg[] = "CoolLoop hello\r\n";
-	      HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-	      HAL_UART_Transmit(&huart2, (uint8_t *)msg, sizeof(msg) - 1, 100);
-	      HAL_Delay(500);
+	  /* USER CODE BEGIN 3 */
+	      if (tick_flag) {
+	        tick_flag = 0;
+	        HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+
+	        /* UART: her tick'te (10 Hz) */
+	        int tr = (int)(t_raw_c * 100.0f);
+	        int tf = (int)(t_filt_c * 100.0f);
+	        int len = snprintf(buf, sizeof buf,
+	                           "T_raw=%d.%02d C  T_filt=%d.%02d C  VDDA=%d mV  fault=%d\r\n",
+	                           tr / 100, tr % 100, tf / 100, tf % 100,
+	                           (int)vdda_mv, sensor_fault);
+	        HAL_UART_Transmit(&huart2, (uint8_t *)buf, (uint16_t)len, 100);
+
+	        /* LCD: 5 tick'te bir (500 ms) */
+	        static uint8_t lcd_div = 0;
+	        if (++lcd_div >= 5) {
+	          lcd_div = 0;
+	          char line[17];                                   /* 16 karakter + bitiş */
+	          int t10 = (int)(t_filt_c * 10.0f + 0.5f);        /* 0.1 °C çözünürlük */
+	          snprintf(line, sizeof line, "T:%3d.%dC        ", t10 / 10, t10 % 10);
+	          lcd_set_cursor(0, 0);
+	          lcd_print(line);
+	          snprintf(line, sizeof line, "%-16s", sensor_fault ? "SENSOR FAULT" : "Sensor OK");
+	          lcd_set_cursor(0, 1);
+	          lcd_print(line);
+	        }
+	      }
+	    /* USER CODE END 3 */
+
   }
   /* USER CODE END 3 */
 }
@@ -169,6 +222,33 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
+void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
+{
+  if (hadc->Instance != ADC1) return;
+
+  HAL_GPIO_TogglePin(DEBUG_PIN_GPIO_Port, DEBUG_PIN_Pin);  /* 100 ms tick'i osiloskopla ölçmek için */
+
+  uint32_t sum_t = 0, sum_v = 0;
+  for (uint32_t i = 0; i < ADC_BUF_LEN; i += 2) {
+    sum_t += adc_buf[i];       /* Rank 1: LM35 (PA0) */
+    sum_v += adc_buf[i + 1];   /* Rank 2: VREFINT    */
+  }
+
+  float cal = (float)VREFINT_CAL_VALUE;
+  vdda_mv = 3300.0f * cal * (ADC_BUF_LEN / 2) / (float)sum_v;
+  t_raw_c = 330.0f * cal * (float)sum_t / ((float)sum_v * 4095.0f);
+
+  static uint8_t first = 1;
+  if (first) { t_filt_c = t_raw_c; first = 0; }
+  else       { t_filt_c += 0.2f * (t_raw_c - t_filt_c); }  /* low-pass, katsayı 0.2 */
+
+  static uint8_t bad_cnt = 0;                    /* 2–100 °C dışı, 1 s sürerse arıza */
+  if (t_raw_c < 2.0f || t_raw_c > 100.0f) { if (bad_cnt < 10) bad_cnt++; }
+  else bad_cnt = 0;
+  sensor_fault = (bad_cnt >= 10);
+
+  tick_flag = 1;
+}
 
 /* USER CODE END 4 */
 
