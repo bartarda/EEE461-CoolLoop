@@ -5,7 +5,9 @@
 #include "usart.h"
 #include "lcd.h"
 #include "temp.h"
+#include "fsm.h"
 #include <stdio.h>
+#include <stdarg.h>
 
 /* ---------- Scheduler ---------- */
 typedef struct {
@@ -25,14 +27,24 @@ static task_t tasks[] = {
 };
 #define N_TASKS (sizeof tasks / sizeof tasks[0])
 
-/* ---------- Paylaşılan durum ---------- */
-static int      enc_pos;        /* encoder konumu (çentik) */
-static uint16_t sw_count;       /* butona basma sayısı */
-static char     buf[96];        /* UART satırı */
+static char buf[96];            /* UART satırı */
 
 static void uart_send(int len)
 {
   if (len > 0) HAL_UART_Transmit(&huart2, (uint8_t *)buf, (uint16_t)len, 100);
+}
+
+/* LCD satırını yaz: 16 karaktere boşlukla tamamlar ya da keser */
+static void lcd_line(uint8_t row, const char *fmt, ...)
+{
+  char tmp[32], line[17];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(tmp, sizeof tmp, fmt, ap);
+  va_end(ap);
+  snprintf(line, sizeof line, "%-16.16s", tmp);
+  lcd_set_cursor(0, row);
+  lcd_print(line);
 }
 
 /* ---------- Açılış ---------- */
@@ -50,9 +62,10 @@ void app_init(void)
   }
 
   lcd_init(&hi2c1, 0x27);
-  lcd_set_cursor(0, 0); lcd_print("CoolLoop");
-  lcd_set_cursor(0, 1); lcd_print("EEE461");
+  lcd_line(0, "CoolLoop");
+  lcd_line(1, "EEE461");
 
+  fsm_init();
   HAL_TIM_Encoder_Start(&htim1, TIM_CHANNEL_ALL);             /* encoder */
   temp_start();                                               /* ADC + DMA + TIM3 */
   HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2);                   /* buzzer, sessiz (CCR2 = 0) */
@@ -81,35 +94,51 @@ void app_loop(void)
 static void task_control(void)                                /* 100 ms */
 {
   HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);                 /* canlılık işareti */
+  fsm_step(temp_filt_c(), temp_sensor_fault(), 0);            /* fan arızası: 5. adımda */
 }
 
 static void task_ui(void)                                     /* 100 ms */
 {
-  enc_pos = (int16_t)__HAL_TIM_GET_COUNTER(&htim1) / 4;       /* her çentik 4 sayım */
+  static int prev_detent = 0;
+  int detent = (int16_t)__HAL_TIM_GET_COUNTER(&htim1) / 4;    /* her çentik 4 sayım */
+  if (detent != prev_detent) {
+    fsm_encoder(detent - prev_detent);
+    prev_detent = detent;
+  }
 
   static uint8_t sw_prev = 1;                                 /* 100 ms örnekleme bounce'u eler */
   uint8_t sw_now = (uint8_t)HAL_GPIO_ReadPin(ENC_SW_GPIO_Port, ENC_SW_Pin);
-  if (sw_prev && !sw_now) sw_count++;
+  if (sw_prev && !sw_now) fsm_button();                       /* 1 → 0: basıldı */
   sw_prev = sw_now;
 }
 
 static void task_telemetry(void)                              /* 100 ms */
 {
-  int tr = (int)(temp_raw_c() * 100.0f);
-  int tf = (int)(temp_filt_c() * 100.0f);
+  int t = (int)(temp_filt_c() * 100.0f);
   int n = snprintf(buf, sizeof buf,
-                   "T=%d.%02d C  T_f=%d.%02d C  fault=%d  enc=%d  sw=%u\r\n",
-                   tr / 100, tr % 100, tf / 100, tf % 100,
-                   temp_sensor_fault(), enc_pos, sw_count);
+                   "st=%-7s T=%d.%02d Ton=%d n*=%d flt=0x%02X\r\n",
+                   fsm_state_name(), t / 100, t % 100,
+                   fsm_t_on(), fsm_target_rpm(), fsm_faults());
   uart_send(n);
 }
 
 static void task_lcd(void)                                    /* 500 ms */
 {
-  char line[17];
   int t10 = (int)(temp_filt_c() * 10.0f + 0.5f);
-  snprintf(line, sizeof line, "T:%3d.%dC        ", t10 / 10, t10 % 10);
-  lcd_set_cursor(0, 0); lcd_print(line);
-  snprintf(line, sizeof line, "%-16s", temp_sensor_fault() ? "SENSOR FAULT" : "Sensor OK");
-  lcd_set_cursor(0, 1); lcd_print(line);
+  lcd_line(0, "%-7s T:%3d.%dC", fsm_state_name(), t10 / 10, t10 % 10);
+
+  switch (fsm_state()) {
+    case ST_INIT:    lcd_line(1, "Starting...");                                   break;
+    case ST_AUTO:    lcd_line(1, "Ton:%2d n*:%4d", fsm_t_on(), fsm_target_rpm());  break;
+    case ST_STANDBY: lcd_line(1, "Ton:%2d FAN OFF", fsm_t_on());                   break;
+    case ST_MANUAL:  lcd_line(1, "SET n*:%4d rpm", fsm_manual_rpm());              break;
+    case ST_FAULT: {
+      uint8_t f = fsm_faults();
+      lcd_line(1, "ERR:%s%s%s",
+               (f & FAULT_SENSOR)   ? " SENS" : "",
+               (f & FAULT_OVERTEMP) ? " OVT"  : "",
+               (f & FAULT_FAN)      ? " FAN"  : "");
+      break;
+    }
+  }
 }
