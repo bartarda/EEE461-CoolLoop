@@ -99,21 +99,20 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_DMA_Init();
-  MX_USART2_UART_Init();
   MX_ADC1_Init();
   MX_I2C1_Init();
   MX_TIM1_Init();
   MX_TIM2_Init();
   MX_TIM3_Init();
   MX_TIM4_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-
     char buf[96];
     int n = snprintf(buf, sizeof buf, "SYSCLK = %lu Hz\r\n",
                      (unsigned long)HAL_RCC_GetSysClockFreq());
     HAL_UART_Transmit(&huart2, (uint8_t *)buf, (uint16_t)n, 100);
 
-    /* I2C taraması: cevap veren her adresi yaz */
+    /* I2C taramasi: cevap veren her adresi yaz */
     for (uint8_t addr = 1; addr < 128; addr++) {
       if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(addr << 1), 2, 10) == HAL_OK) {
         n = snprintf(buf, sizeof buf, "I2C cihaz bulundu: 0x%02X\r\n", addr);
@@ -121,18 +120,22 @@ int main(void)
       }
     }
 
-    /* LCD: başlat ve ilk yazıyı göster */
+    /* LCD: baslat ve ilk yaziyi goster */
     lcd_init(&hi2c1, 0x27);
     lcd_set_cursor(0, 0);
     lcd_print("CoolLoop");
     lcd_set_cursor(0, 1);
     lcd_print("EEE461");
 
+    /* Encoder sayaci */
+    HAL_TIM_Encoder_Start(&htim1, TIM_CHANNEL_ALL);
+
+    /* Sicaklik olcumu: once ADC+DMA, sonra onu tetikleyen TIM3 */
     HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_buf, ADC_BUF_LEN);
-    HAL_TIM_Base_Start(&htim3);   /* 1 kHz tetik, ADC'yi başlatır */
+    HAL_TIM_Base_Start(&htim3);
 
-
-
+    /* Buzzer: TIM3 kanal 2 PWM, baslangicta sessiz (CCR2 = 0) */
+    HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -142,26 +145,43 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  /* USER CODE BEGIN 3 */
 	      if (tick_flag) {
 	        tick_flag = 0;
 	        HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+
+	        /* Encoder konumu: her centik 4 sayim */
+	        int enc = (int16_t)__HAL_TIM_GET_COUNTER(&htim1) / 4;
+
+	        /* Encoder butonu: 100 ms'de bir okunuyor, bounce'u zaten eler */
+	        static uint8_t  sw_prev  = 1;
+	        static uint16_t sw_count = 0;
+	        uint8_t sw_now = (uint8_t)HAL_GPIO_ReadPin(ENC_SW_GPIO_Port, ENC_SW_Pin);
+	        if (sw_prev && !sw_now) sw_count++;
+	        sw_prev = sw_now;
+
+	        /* Buzzer testi: 1 s ot, 1 s sus (gecici) */
+	        static uint8_t buz_div = 0, buz_state = 0;
+	        if (++buz_div >= 10) {
+	          buz_div = 0;
+	          buz_state ^= 1;
+	          __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_2, buz_state ? 500 : 0);
+	        }
 
 	        /* UART: her tick'te (10 Hz) */
 	        int tr = (int)(t_raw_c * 100.0f);
 	        int tf = (int)(t_filt_c * 100.0f);
 	        int len = snprintf(buf, sizeof buf,
-	                           "T_raw=%d.%02d C  T_filt=%d.%02d C  VDDA=%d mV  fault=%d\r\n",
+	                           "T=%d.%02d C  T_f=%d.%02d C  fault=%d  enc=%d  sw=%u  buz=%u\r\n",
 	                           tr / 100, tr % 100, tf / 100, tf % 100,
-	                           (int)vdda_mv, sensor_fault);
+	                           sensor_fault, enc, sw_count, buz_state);
 	        HAL_UART_Transmit(&huart2, (uint8_t *)buf, (uint16_t)len, 100);
 
 	        /* LCD: 5 tick'te bir (500 ms) */
 	        static uint8_t lcd_div = 0;
 	        if (++lcd_div >= 5) {
 	          lcd_div = 0;
-	          char line[17];                                   /* 16 karakter + bitiş */
-	          int t10 = (int)(t_filt_c * 10.0f + 0.5f);        /* 0.1 °C çözünürlük */
+	          char line[17];
+	          int t10 = (int)(t_filt_c * 10.0f + 0.5f);
 	          snprintf(line, sizeof line, "T:%3d.%dC        ", t10 / 10, t10 % 10);
 	          lcd_set_cursor(0, 0);
 	          lcd_print(line);
@@ -170,9 +190,7 @@ int main(void)
 	          lcd_print(line);
 	        }
 	      }
-	    /* USER CODE END 3 */
-
-  }
+	    }
   /* USER CODE END 3 */
 }
 
