@@ -38,6 +38,8 @@ void fan_set_permille(uint16_t pm)
   __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_1, PWM_TOP * pm / 1000u);
 }
 
+uint16_t fan_permille(void) { return duty_pm; }
+
 uint8_t fan_duty(void) { return (uint8_t)((duty_pm + 5u) / 10u); }
 
 /* Her tach darbesinde HAL tarafından çağrılır */

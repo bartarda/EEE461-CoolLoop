@@ -2,13 +2,14 @@
 #include "fan.h"
 
 #define TS_S         0.1f       /* kontrol periyodu */
-#define KP           0.10f      /* % duty / rpm */
-#define KI           0.05f      /* % duty / (rpm*s) */
+#define KP_DEFAULT           0.10f      /* % duty / rpm */
+#define KI_DEFAULT           0.05f      /* % duty / (rpm*s) */
 #define I_ZONE_RPM   200.0f     /* integral bu hatanın altında çalışır */
 #define I_LIMIT      25.0f      /* integral en çok bu kadar % ekler */
 #define DUTY_MIN     8.0f       /* dönen fan bunun üstünde durmuyor */
 #define SLEW_RPM     30.0f      /* 100 ms'de en çok 30 rpm: 300 rpm/s */
 #define KICK_DUTY    30.0f      /* duran fanı kaldırma duty'si */
+#define OPEN_CHECK_PM 200       /* açık çevrimde takılma yalnız >= %20 duty'de aranır */
 #define START_TICKS  30u        /* 3 s içinde kalkmazsa arıza */
 
 static float   ref;             /* yumuşatılmış hedef, rpm */
@@ -16,6 +17,8 @@ static float   integ;           /* integral, % duty */
 static uint8_t spinning;        /* fan bu çalıştırmada döndü mü */
 static uint8_t start_cnt;       /* kalkış için beklenen tick */
 static uint8_t fault;
+static float   kp = KP_DEFAULT, ki = KI_DEFAULT;
+static int     open_pm = -1;    /* >= 0: açık çevrim duty, binde */
 
 /* 25.12.2026'da ölçülen duty -> rpm tablosu (artan ve azalan ortalaması) */
 static float feedforward(float rpm)
@@ -42,6 +45,13 @@ void control_step(int target_rpm, uint8_t full_speed)
     return;
   }
 
+  if (open_pm >= 0 && !full_speed) {              /* PC'den sabit duty: PI devre dışı */
+    ref = 0; integ = 0;
+    if (open_pm < OPEN_CHECK_PM) { spinning = 0; start_cnt = 0; fault = 0; }
+    fan_set_permille((uint16_t)open_pm);
+    if (open_pm < OPEN_CHECK_PM) return;          /* düşük duty'de fanın durması normal */
+  }
+
   /* Takılma: dönüyorken darbeler kesildi (fan_rpm 1 s sonra 0 olur) ya da hiç kalkmadı */
   if (n > 0) { spinning = 1; start_cnt = 0; fault = 0; }
   else if (spinning) fault = 1;
@@ -53,6 +63,7 @@ void control_step(int target_rpm, uint8_t full_speed)
     fan_set_permille(1000);
     return;
   }
+  if (open_pm >= 0) return;
   if (n <= 0) {                                   /* kalkış */
     ref = 0; integ = 0;
     set_duty(KICK_DUTY);
@@ -69,10 +80,10 @@ void control_step(int target_rpm, uint8_t full_speed)
   /* PI + ileri besleme. İntegral yalnız rampa bitip hedefe yaklaşınca çalışır;
      yoksa hızlanma sırasındaki gecikmeyi biriktirip hedefi aşar. */
   float e = ref - n;
-  float u = feedforward(ref) + KP * e + integ;
+  float u = feedforward(ref) + kp * e + integ;
   uint8_t near_ref  = (step == 0.0f) && (e < I_ZONE_RPM) && (e > -I_ZONE_RPM);
   uint8_t saturated = (u >= 100.0f && e > 0) || (u <= DUTY_MIN && e < 0);
-  if (near_ref && !saturated) integ += KI * TS_S * e;
+  if (near_ref && !saturated) integ += ki * TS_S * e;
   if (integ >  I_LIMIT) integ =  I_LIMIT;
   if (integ < -I_LIMIT) integ = -I_LIMIT;
   if (u > 100.0f)    u = 100.0f;
@@ -80,4 +91,6 @@ void control_step(int target_rpm, uint8_t full_speed)
   set_duty(u);
 }
 
+void control_set_gains(float new_kp, float new_ki) { kp = new_kp; ki = new_ki; integ = 0; }
+void control_open_loop(int permille)               { open_pm = permille; }
 uint8_t control_fan_fault(void) { return fault; }

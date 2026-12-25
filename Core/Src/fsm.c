@@ -100,6 +100,27 @@ void fsm_encoder(int delta)
     t_on = clamp(t_on + delta, T_ON_MIN, T_ON_MAX);
 }
 
+uint8_t fsm_set_manual(uint8_t on)
+{
+  if (state == ST_INIT || state == ST_FAULT) return 0;
+  if ((state == ST_MANUAL) != (on != 0)) fsm_button();
+  return 1;
+}
+
+uint8_t fsm_set_rpm(int rpm)
+{
+  if (rpm < RPM_MIN || rpm > RPM_MAX) return 0;
+  manual_rpm = rpm;
+  return 1;
+}
+
+uint8_t fsm_set_t_on(int t_c)
+{
+  if (t_c < T_ON_MIN || t_c > T_ON_MAX) return 0;
+  t_on = t_c;
+  return 1;
+}
+
 fsm_state_t fsm_state(void)      { return state; }
 const char *fsm_state_name(void) { return names[state]; }
 uint8_t     fsm_faults(void)     { return faults; }
