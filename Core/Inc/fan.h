@@ -5,6 +5,7 @@
 
 void     fan_init(void);              /* PWM'i %0 ile, tach ölçümünü başlat */
 void     fan_set_duty(uint8_t pct);   /* 0-100; 0 = fan durur */
+void     fan_set_permille(uint16_t pm);/* 0-1000; %0.1 adım, PI için */
 uint8_t  fan_duty(void);              /* son verilen duty, % */
 uint32_t fan_rpm(void);               /* ölçülen hız; 1 s darbe gelmezse 0 */
 

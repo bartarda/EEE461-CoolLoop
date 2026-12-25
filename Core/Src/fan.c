@@ -11,7 +11,7 @@
 #define TACH_GLITCH_US   5000u        /* bundan sık darbe parazit (> 6000 rpm) */
 #define US_PER_MIN       60000000u
 
-static uint8_t duty_pct;
+static uint16_t duty_pm;              /* binde: 1000 = %100 */
 
 /* Kesmede yazılır, fan_rpm() okur */
 static volatile uint32_t t_last, t_prev;   /* son iki darbenin zamanı */
@@ -28,12 +28,17 @@ void fan_init(void)
 
 void fan_set_duty(uint8_t pct)
 {
-  if (pct > 100) pct = 100;
-  duty_pct = pct;
-  __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_1, PWM_TOP * pct / 100u);
+  fan_set_permille((uint16_t)(pct * 10u));
 }
 
-uint8_t fan_duty(void) { return duty_pct; }
+void fan_set_permille(uint16_t pm)
+{
+  if (pm > 1000) pm = 1000;
+  duty_pm = pm;
+  __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_1, PWM_TOP * pm / 1000u);
+}
+
+uint8_t fan_duty(void) { return (uint8_t)((duty_pm + 5u) / 10u); }
 
 /* Her tach darbesinde HAL tarafından çağrılır */
 void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)

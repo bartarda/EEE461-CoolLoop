@@ -8,16 +8,12 @@
 #include "fsm.h"
 #include "alarm.h"
 #include "fan.h"
+#include "control.h"
 #include <stdio.h>
 #include <stdarg.h>
 
-/* 1: fan testi. Kart üstündeki mavi buton (B1) duty'yi adım adım değiştirir.
-   0: normal çalışma. Fan hızı FSM'in hedefinden gelir. */
-#define FAN_TEST_MODE  0
-
 #define LCD_ADDR       0x27
 #define ENC_DIR        1              /* encoder ters sayarsa -1 yapın */
-#define FAN_DUTY_MIN   15             /* duran fan %10 ile kalkmıyor (ölçüm, 25.12) */
 
 /* ---------- Scheduler ---------- */
 typedef struct {
@@ -122,54 +118,25 @@ void app_loop(void)
 }
 
 /* ---------- Görevler ---------- */
-#if !FAN_TEST_MODE
-/* Hedef hızı duty'ye çevirir: 25.12'de ölçülen tablo, araları doğrusal.
-   Açık çevrim; 10. adımda üstüne PI kontrol gelecek. */
-static uint8_t rpm_to_duty(int rpm)
-{
-  static const struct { int rpm, duty; } map[] = {
-    { 335, 15 }, { 485, 20 }, { 770, 30 }, { 975, 40 }, { 1390, 60 }, { 1740, 80 }, { 2030, 100 }
-  };
-  const int last = (int)(sizeof map / sizeof map[0]) - 1;
-
-  if (rpm <= 0)              return 0;                        /* fan kapalı */
-  if (rpm <= map[0].rpm)     return FAN_DUTY_MIN;
-  if (rpm >= map[last].rpm)  return 100;
-
-  int i = 1;
-  while (rpm > map[i].rpm) i++;
-  int span = map[i].rpm - map[i - 1].rpm;
-  return (uint8_t)(map[i - 1].duty +
-                   ((rpm - map[i - 1].rpm) * (map[i].duty - map[i - 1].duty) + span / 2) / span);
-}
-#endif
-
 static void task_control(void)                                /* 100 ms */
 {
   HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);                 /* canlılık işareti */
-  fsm_step(temp_filt_c(), temp_sensor_fault(), 0);            /* fan arızası: stall adımında */
+  fsm_step(temp_filt_c(), temp_sensor_fault(), control_fan_fault());
   alarm_set(fsm_faults());
-#if !FAN_TEST_MODE
-  fan_set_duty(rpm_to_duty(fsm_target_rpm()));
-#endif
+  control_step(fsm_target_rpm(), fsm_state() == ST_FAULT);    /* PI; FAULT'ta %100 */
 }
 
-#if FAN_TEST_MODE
-/* B1'e her basışta sıradaki duty: önce yukarı (kalkma), sonra aşağı (durma) */
-static void fan_test_button(void)
+/* Basamak testi: MANUAL'da mavi buton (B1) hedefi 600 <-> 1500 rpm yapar */
+static void step_test_button(void)
 {
-  static const uint8_t steps[] = { 0, 5, 10, 15, 20, 30, 40, 60, 80, 100,
-                                   80, 60, 40, 30, 20, 15, 10, 5 };
-  static uint8_t idx  = 0;
   static uint8_t prev = 1;
   uint8_t now = (uint8_t)HAL_GPIO_ReadPin(B1_GPIO_Port, B1_Pin);
-  if (prev && !now) {                                         /* 1 -> 0: basıldı */
-    idx = (uint8_t)((idx + 1u) % (sizeof steps));
-    fan_set_duty(steps[idx]);
+  if (prev && !now && fsm_state() == ST_MANUAL) {
+    int goal = (fsm_manual_rpm() < 1500) ? 1500 : 600;
+    fsm_encoder((goal - fsm_manual_rpm()) / 50);              /* bir çentik 50 rpm */
   }
   prev = now;
 }
-#endif
 
 static void task_ui(void)                                     /* 50 ms */
 {
@@ -189,9 +156,7 @@ static void task_ui(void)                                     /* 50 ms */
   }
   sw_prev = sw_now;
 
-#if FAN_TEST_MODE
-  fan_test_button();
-#endif
+  step_test_button();
 }
 
 static void task_telemetry(void)                              /* 100 ms */
@@ -211,10 +176,6 @@ static void task_lcd(void)                                    /* 500 ms */
 {
   if (!lcd_check()) return;
 
-#if FAN_TEST_MODE
-  lcd_line(0, "FAN TEST D:%3u%%", fan_duty());
-  lcd_line(1, "%4lu rpm", (unsigned long)fan_rpm());
-#else
   int t10 = (int)(temp_filt_c() * 10.0f + 0.5f);
   lcd_line(0, "%-7s T:%3d.%dC", fsm_state_name(), t10 / 10, t10 % 10);
 
@@ -234,5 +195,4 @@ static void task_lcd(void)                                    /* 500 ms */
       break;
     }
   }
-#endif
 }
