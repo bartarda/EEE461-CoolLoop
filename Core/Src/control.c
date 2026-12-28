@@ -1,36 +1,42 @@
 #include "control.h"
+#include "curve.h"
 #include "fan.h"
 
 #define TS_S         0.1f       /* kontrol periyodu */
-#define KP_DEFAULT           0.10f      /* % duty / rpm */
-#define KI_DEFAULT           0.05f      /* % duty / (rpm*s) */
+#define KP_DEFAULT   0.10f      /* % duty / rpm */
+#define KI_DEFAULT   0.05f      /* % duty / (rpm*s) */
 #define I_ZONE_RPM   200.0f     /* integral bu hatanın altında çalışır */
 #define I_LIMIT      25.0f      /* integral en çok bu kadar % ekler */
-#define DUTY_MIN     8.0f       /* dönen fan bunun üstünde durmuyor */
 #define SLEW_RPM     30.0f      /* 100 ms'de en çok 30 rpm: 300 rpm/s */
-#define KICK_DUTY    30.0f      /* duran fanı kaldırma duty'si */
+#define KICK_MIN     30.0f
 #define OPEN_CHECK_PM 200       /* açık çevrimde takılma yalnız >= %20 duty'de aranır */
-#define START_TICKS  30u        /* 3 s içinde kalkmazsa arıza */
+#define SPIN_RPM     150.0f     /* bunun altı "dönüyor" sayılmaz: duran fanın son darbesi 1 s daha hız gösterir */
+#define START_TICKS  25u        /* 2.5 s içinde kalkmazsa arıza (açılış testi 3 s sürer) */
 
 static float   ref;             /* yumuşatılmış hedef, rpm */
 static float   integ;           /* integral, % duty */
 static uint8_t spinning;        /* fan bu çalıştırmada döndü mü */
 static uint8_t start_cnt;       /* kalkış için beklenen tick */
 static uint8_t fault;
+static uint16_t detect_ms;      /* arızanın ne kadar sürede algılandığı */
 static float   kp = KP_DEFAULT, ki = KI_DEFAULT;
 static int     open_pm = -1;    /* >= 0: açık çevrim duty, binde */
 
-/* 25.12.2026'da ölçülen duty -> rpm tablosu (artan ve azalan ortalaması) */
-static float feedforward(float rpm)
+/* Fana göre değişenler öğrenilen eğriden gelir (curve.c) */
+static float duty_min(void)  { return (float)curve()->stop_pm * 0.1f + 1.0f; }       /* dönen fan bunun üstünde durmuyor */
+static float duty_kick(void)                                                        /* duran fanı kaldırma duty'si */
 {
-  static const float n[] = { 335, 485, 770, 975, 1390, 1740, 2030 };
-  static const float d[] = {  15,  20,  30,  40,   60,   80,  100 };
-  const int last = (int)(sizeof n / sizeof n[0]) - 1;
-  if (rpm <= n[0])    return d[0];
-  if (rpm >= n[last]) return d[last];
-  int i = 1;
-  while (rpm > n[i]) i++;
-  return d[i - 1] + (rpm - n[i - 1]) * (d[i] - d[i - 1]) / (n[i] - n[i - 1]);
+  float d = (float)curve()->start_pm * 0.1f + 10.0f;
+  return d < KICK_MIN ? KICK_MIN : (d > 100.0f ? 100.0f : d);
+}
+
+static void set_fault(void)
+{
+  if (!fault) {
+    uint32_t ms = fan_us_since_pulse() / 1000u;
+    detect_ms = (ms > 0xFFFFu) ? 0xFFFFu : (uint16_t)ms;
+  }
+  fault = 1;
 }
 
 static void set_duty(float pct) { fan_set_permille((uint16_t)(pct * 10.0f + 0.5f)); }
@@ -53,20 +59,20 @@ void control_step(int target_rpm, uint8_t full_speed)
   }
 
   /* Takılma: dönüyorken darbeler kesildi (fan_rpm 1 s sonra 0 olur) ya da hiç kalkmadı */
-  if (n > 0) { spinning = 1; start_cnt = 0; fault = 0; }
-  else if (spinning) fault = 1;
+  if (n >= SPIN_RPM || (n > 0 && spinning)) { spinning = 1; start_cnt = 0; fault = 0; }
+  else if (spinning) set_fault();
   else if (start_cnt < START_TICKS) start_cnt++;
-  else fault = 1;
+  else set_fault();
 
-  if (full_speed) {                               /* FAULT: PI devre dışı, tam hız */
+  if (full_speed) {                               /* açılış testi ve FAULT: PI devre dışı */
     ref = n; integ = 0;
     fan_set_permille(1000);
     return;
   }
   if (open_pm >= 0) return;
-  if (n <= 0) {                                   /* kalkış */
+  if (!spinning || n <= 0) {                      /* kalkış */
     ref = 0; integ = 0;
-    set_duty(KICK_DUTY);
+    set_duty(fault ? 100.0f : duty_kick());       /* takıldıysa hemen tam güç */
     return;
   }
 
@@ -79,18 +85,21 @@ void control_step(int target_rpm, uint8_t full_speed)
 
   /* PI + ileri besleme. İntegral yalnız rampa bitip hedefe yaklaşınca çalışır;
      yoksa hızlanma sırasındaki gecikmeyi biriktirip hedefi aşar. */
-  float e = ref - n;
-  float u = feedforward(ref) + kp * e + integ;
+  float e = ref - n, d_min = duty_min();
+  float u = curve_duty(ref) + kp * e + integ;
   uint8_t near_ref  = (step == 0.0f) && (e < I_ZONE_RPM) && (e > -I_ZONE_RPM);
-  uint8_t saturated = (u >= 100.0f && e > 0) || (u <= DUTY_MIN && e < 0);
+  uint8_t saturated = (u >= 100.0f && e > 0) || (u <= d_min && e < 0);
   if (near_ref && !saturated) integ += ki * TS_S * e;
   if (integ >  I_LIMIT) integ =  I_LIMIT;
   if (integ < -I_LIMIT) integ = -I_LIMIT;
   if (u > 100.0f)    u = 100.0f;
-  if (u < DUTY_MIN)  u = DUTY_MIN;
+  if (u < d_min)     u = d_min;
   set_duty(u);
 }
 
+void control_reset(void) { ref = 0; integ = 0; spinning = 0; start_cnt = 0; fault = 0; open_pm = -1; }
 void control_set_gains(float new_kp, float new_ki) { kp = new_kp; ki = new_ki; integ = 0; }
 void control_open_loop(int permille)               { open_pm = permille; }
-uint8_t control_fan_fault(void) { return fault; }
+uint8_t  control_is_open_loop(void)               { return open_pm >= 0; }
+uint8_t  control_fan_fault(void)                  { return fault; }
+uint16_t control_detect_ms(void)                  { return detect_ms; }

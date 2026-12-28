@@ -1,5 +1,6 @@
 #include "fan.h"
 #include "tim.h"
+#include "micros.h"
 
 /* PWM: TIM4_CH1, PB6 (D10), open-drain. 84 MHz / 3360 = 25 kHz.
    Pin "1" iken serbest bırakılır, hattı fanın kendi pull-up'ı yukarı çeker. */
@@ -21,7 +22,16 @@ static volatile uint8_t  n_rev;            /* geçerli tur sayısı (en çok 3) 
 
 void fan_init(void)
 {
-  fan_set_duty(0);
+  /* Tach girişine (PB10, D6) iç pull-up: kablo çıksa bile hat boşta kalıp parazit saymasın */
+  GPIO_InitTypeDef g = {0};
+  g.Pin = GPIO_PIN_10;
+  g.Mode = GPIO_MODE_AF_PP;
+  g.Pull = GPIO_PULLUP;
+  g.Speed = GPIO_SPEED_FREQ_LOW;
+  g.Alternate = GPIO_AF1_TIM2;
+  HAL_GPIO_Init(GPIOB, &g);
+
+  fan_set_duty(100);                    /* reset'te hat boştadır, fan tam hızdadır: aynen sürsün */
   HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1);
   HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_3);
 }
@@ -76,7 +86,7 @@ static uint32_t median3(uint32_t a, uint32_t b, uint32_t c)
 uint32_t fan_rpm(void)
 {
   __disable_irq();                                      /* değerler okunurken değişmesin */
-  uint32_t age = __HAL_TIM_GET_COUNTER(&htim2) - t_last;
+  uint32_t age = micros() - t_last;
   uint8_t  n   = n_rev;
   uint32_t a = rev_us[0], b = rev_us[1], c = rev_us[2];
   __enable_irq();
@@ -85,3 +95,5 @@ uint32_t fan_rpm(void)
   uint32_t us = (n < 3) ? a : median3(a, b, c);
   return (US_PER_MIN + us / 2u) / us;
 }
+
+uint32_t fan_us_since_pulse(void) { return micros() - t_last; }

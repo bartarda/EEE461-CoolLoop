@@ -1,46 +1,74 @@
 #include "fsm.h"
+#include "curve.h"
 
-/* ---- Ayarlar (tasarım özeti) ---- */
-#define T_ON_DEFAULT      30        /* °C, encoder ile 25–40 */
-#define T_ON_MIN          25
-#define T_ON_MAX          40
-#define STANDBY_HYST_C    1.0f      /* AUTO → STANDBY: T < T_on − 1 °C */
+/* ---- Ayarlar (proposal FR-6, FR-8, FR-10) ---- */
+#define T_ON_DEFAULT_X2   60        /* 0.5 °C birimi: 30.0 °C */
+#define T_ON_MIN_X2       50        /* 25.0 °C */
+#define T_ON_MAX_X2       80        /* 40.0 °C */
+#define STANDBY_HYST_C    2.0f      /* AUTO → STANDBY: T < T_on − 2 °C */
 #define T_OVERTEMP_C      60.0f     /* aşırı sıcaklık: FAULT */
 #define T_OVERTEMP_CLR_C  58.0f     /* bunun altında kalkar */
 #define RPM_MIN           500
 #define RPM_MAX           1700
 #define RPM_PER_C         80        /* n* = 500 + 80·(T − T_on) */
-#define RPM_FULL          2100      /* FAULT'ta tam hız */
+#define RPM_FULL          2100      /* açılış testi ve FAULT: tam hız */
 #define MANUAL_STEP       50        /* encoder çentiği başına rpm */
 #define MANUAL_DEFAULT    1000
-#define INIT_TICKS        10        /* 1 s: filtre otursun */
+#define INIT_TICKS        30        /* 3 s: fan tam hızda denenir, sıcaklık süzgeci oturur */
 
 static fsm_state_t state;           /* 0 = ST_INIT */
 static uint8_t     faults;
-static int         t_on = T_ON_DEFAULT;
+static int         t_on_x2 = T_ON_DEFAULT_X2;
 static int         manual_rpm = MANUAL_DEFAULT;
 static int         target_rpm;
 static uint8_t     init_cnt;
+static float       t_last;          /* son sıcaklık: buton ve encoder da hedefi hemen günceller */
 
-static const char *const names[] = { "INIT", "AUTO", "MANUAL", "STANDBY", "FAULT" };
+static uint8_t     back_manual;     /* öğrenme bitince MANUAL'a dön */
+
+static const char *const names[] = { "INIT", "AUTO", "MANUAL", "STANDBY", "FAULT", "LEARN" };
 
 static int clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+static float t_on_c(void) { return (float)t_on_x2 * 0.5f; }
+
 static int fan_curve(float t)
 {
-  float n = RPM_MIN + RPM_PER_C * (t - (float)t_on);
+  float n = RPM_MIN + RPM_PER_C * (t - t_on_c());
   if (n < RPM_MIN) n = RPM_MIN;
   if (n > RPM_MAX) n = RPM_MAX;
   return (int)(n + 0.5f);
 }
 
+/* Takılı fan 500-1700 rpm'in tamamına çıkamıyorsa hedefi onun aralığında tut */
+static int reachable(int n)
+{
+  int lo = curve_rpm_min() * 11 / 10, hi = curve_rpm_max() * 95 / 100;
+  if (hi < lo) hi = lo;
+  return clamp(n, lo, hi);
+}
+
+static void update_target(void)
+{
+  switch (state) {
+    case ST_AUTO:    target_rpm = reachable(fan_curve(t_last)); break;
+    case ST_MANUAL:  target_rpm = reachable(manual_rpm);        break;
+    case ST_STANDBY:                                            /* fan kapalı */
+    case ST_LEARN:   target_rpm = 0;                            break;
+    default:         target_rpm = RPM_FULL;                     break;   /* INIT, FAULT */
+  }
+}
+
 void fsm_init(void)
 {
-  state = ST_INIT; faults = 0; target_rpm = 0; init_cnt = 0;
+  state = ST_INIT; faults = 0; init_cnt = 0;
+  update_target();
 }
 
 void fsm_step(float t, uint8_t sensor_fault, uint8_t fan_fault)
 {
+  t_last = t;
+
   /* 1) Arıza bayrakları */
   if (sensor_fault) faults |= FAULT_SENSOR;
   else              faults &= (uint8_t)~FAULT_SENSOR;
@@ -55,16 +83,17 @@ void fsm_step(float t, uint8_t sensor_fault, uint8_t fan_fault)
   if (faults) state = ST_FAULT;
 
   switch (state) {
-    case ST_INIT:
-      if (++init_cnt >= INIT_TICKS) state = (t >= (float)t_on) ? ST_AUTO : ST_STANDBY;
+    case ST_INIT:                   /* fan dönmezse control.c 2.5 s'de arıza verir, buraya gelinmez */
+      if (++init_cnt >= INIT_TICKS) state = (t >= t_on_c()) ? ST_AUTO : ST_STANDBY;
       break;
     case ST_AUTO:
-      if (t < (float)t_on - STANDBY_HYST_C) state = ST_STANDBY;
+      if (t < t_on_c() - STANDBY_HYST_C) state = ST_STANDBY;
       break;
     case ST_STANDBY:
-      if (t >= (float)t_on) state = ST_AUTO;
+      if (t >= t_on_c()) state = ST_AUTO;
       break;
     case ST_MANUAL:
+    case ST_LEARN:
       break;
     case ST_FAULT:
       if (!faults) state = ST_AUTO;
@@ -72,12 +101,7 @@ void fsm_step(float t, uint8_t sensor_fault, uint8_t fan_fault)
   }
 
   /* 3) Hedef hız */
-  switch (state) {
-    case ST_AUTO:   target_rpm = fan_curve(t); break;
-    case ST_MANUAL: target_rpm = manual_rpm;   break;
-    case ST_FAULT:  target_rpm = RPM_FULL;     break;
-    default:        target_rpm = 0;            break;   /* INIT, STANDBY: fan kapalı */
-  }
+  update_target();
 }
 
 void fsm_button(void)
@@ -87,9 +111,10 @@ void fsm_button(void)
                                   : MANUAL_DEFAULT;
     state = ST_MANUAL;
   } else if (state == ST_MANUAL) {
-    state = ST_AUTO;                /* soğuksa bir sonraki tick'te STANDBY'a geçer */
+    state = (t_last < t_on_c() - STANDBY_HYST_C) ? ST_STANDBY : ST_AUTO;
   }
-  /* INIT ve FAULT'ta buton etkisiz */
+  /* INIT, FAULT ve LEARN'de buton etkisiz */
+  update_target();
 }
 
 void fsm_encoder(int delta)
@@ -97,12 +122,13 @@ void fsm_encoder(int delta)
   if (state == ST_MANUAL)
     manual_rpm = clamp(manual_rpm + delta * MANUAL_STEP, RPM_MIN, RPM_MAX);
   else if (state == ST_AUTO || state == ST_STANDBY)
-    t_on = clamp(t_on + delta, T_ON_MIN, T_ON_MAX);
+    t_on_x2 = clamp(t_on_x2 + delta, T_ON_MIN_X2, T_ON_MAX_X2);    /* çentik başına 0.5 °C */
+  update_target();
 }
 
 uint8_t fsm_set_manual(uint8_t on)
 {
-  if (state == ST_INIT || state == ST_FAULT) return 0;
+  if (state == ST_INIT || state == ST_FAULT || state == ST_LEARN) return 0;
   if ((state == ST_MANUAL) != (on != 0)) fsm_button();
   return 1;
 }
@@ -114,10 +140,23 @@ uint8_t fsm_set_rpm(int rpm)
   return 1;
 }
 
-uint8_t fsm_set_t_on(int t_c)
+uint8_t fsm_set_t_on_x2(int v)
 {
-  if (t_c < T_ON_MIN || t_c > T_ON_MAX) return 0;
-  t_on = t_c;
+  if (v < T_ON_MIN_X2 || v > T_ON_MAX_X2) return 0;
+  t_on_x2 = v;
+  return 1;
+}
+
+uint8_t fsm_learn(uint8_t on)
+{
+  if (on) {
+    if (state == ST_INIT || state == ST_FAULT || state == ST_LEARN) return 0;
+    back_manual = (state == ST_MANUAL);
+    state = ST_LEARN;
+  } else if (state == ST_LEARN) {
+    state = back_manual ? ST_MANUAL : ST_AUTO;       /* soğuksa AUTO bir sonraki tick'te STANDBY olur */
+  }
+  update_target();
   return 1;
 }
 
@@ -125,5 +164,6 @@ fsm_state_t fsm_state(void)      { return state; }
 const char *fsm_state_name(void) { return names[state]; }
 uint8_t     fsm_faults(void)     { return faults; }
 int         fsm_target_rpm(void) { return target_rpm; }
-int         fsm_t_on(void)       { return t_on; }
+uint8_t     fsm_full_speed(void) { return state == ST_INIT || state == ST_FAULT; }
+int         fsm_t_on_x2(void)    { return t_on_x2; }
 int         fsm_manual_rpm(void) { return manual_rpm; }

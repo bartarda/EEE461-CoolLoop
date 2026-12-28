@@ -2,7 +2,7 @@
 #include "usart.h"
 
 #define SOF            0xA5
-#define TX_SLOTS       8u           /* bekleyen paket sayısı (2'nin kuvveti) */
+#define TX_SLOTS       16u          /* bekleyen paket sayısı (2'nin kuvveti) */
 #define TX_TIMEOUT_MS  50u
 #define RX_SIZE        128u         /* 2'nin kuvveti */
 #define RX_GAP_MS      50u          /* yarım kalan paket bu süre sonra atılır */
@@ -25,6 +25,7 @@ static uint8_t  rx_tail;
 static uint8_t  frame[PROTO_MAX_PAYLOAD + 5u];   /* LEN'den CRC'ye kadar */
 static uint8_t  pos;                             /* 0 = SOF bekleniyor */
 static uint32_t last_rx_ms;
+static uint16_t rejected;                        /* CRC'si ya da boyu bozuk paketler */
 
 uint16_t proto_crc16(const uint8_t *p, uint32_t n)
 {
@@ -100,7 +101,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 
 uint8_t proto_receive(proto_msg_t *m)
 {
-  if (pos && HAL_GetTick() - last_rx_ms > RX_GAP_MS) pos = 0;
+  if (pos && HAL_GetTick() - last_rx_ms > RX_GAP_MS) { pos = 0; rejected++; }   /* yarım kaldı */
 
   while (rx_tail != rx_head) {
     uint8_t c = rx_ring[rx_tail];
@@ -108,7 +109,7 @@ uint8_t proto_receive(proto_msg_t *m)
     last_rx_ms = HAL_GetTick();
 
     if (pos == 0) { if (c == SOF) pos = 1; continue; }
-    if (pos == 1 && c > PROTO_MAX_PAYLOAD) { pos = (c == SOF); continue; }
+    if (pos == 1 && c > PROTO_MAX_PAYLOAD) { rejected++; pos = (c == SOF); continue; }
     frame[pos - 1] = c;
     pos++;
     uint8_t len = frame[0];
@@ -116,10 +117,12 @@ uint8_t proto_receive(proto_msg_t *m)
 
     pos = 0;
     uint16_t crc = (uint16_t)(frame[len + 3] | (frame[len + 4] << 8));
-    if (crc != proto_crc16(frame, len + 3u)) continue;         /* bozuk paket: yok say, PC tekrar yollar */
+    if (crc != proto_crc16(frame, len + 3u)) { rejected++; continue; }   /* yok say, PC tekrar yollar */
     m->len = len; m->type = frame[1]; m->seq = frame[2];
     for (uint8_t i = 0; i < len; i++) m->data[i] = frame[3 + i];
     return 1;
   }
   return 0;
 }
+
+uint16_t proto_rejected(void) { return rejected; }
