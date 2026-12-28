@@ -43,5 +43,72 @@
     100
    ]
   }
+ },
+ "FR-5": {
+  "step": {
+   "measured": "600→1500 rpm: within ±5 % after 4.1 s (±3 % after 4.4 s), overshoot 2.3 %",
+   "pass": true,
+   "date": "28.12.2026 20:42"
+  },
+  "hold": {
+   "measured": "mean error at most 0.07 % at 500, 800, 1100, 1400, 1700 rpm (18 s each)",
+   "pass": true,
+   "date": "28.12.2026 20:45",
+   "errors": {
+    "500": -0.017777777777780557,
+    "800": -0.040055248618784844,
+    "1100": -0.06027122049220617,
+    "1400": 0.06906077348066576,
+    "1700": -0.032679738562097445
+   }
+  }
+ },
+ "FR-11": {
+  "step": {
+   "measured": "automated step test, 141 rows",
+   "pass": true,
+   "date": "28.12.2026 20:42"
+  },
+  "csv": {
+   "measured": "10.00 CSV rows/s",
+   "pass": true,
+   "date": "28.12.2026 21:19"
+  }
+ },
+ "FR-9": {
+  "crc": {
+   "measured": "100 of 100 valid commands acknowledged; 100 of 100 corrupted frames rejected (firmware counter +100)",
+   "pass": true,
+   "date": "28.12.2026 20:49"
+  },
+  "rate": {
+   "measured": "10.00 frames/s",
+   "pass": true,
+   "date": "28.12.2026 21:19"
+  }
+ },
+ "FR-1": {
+  "rate": {
+   "measured": "1000.01 Hz sampling, 10.0001 Hz update (17970 ticks against the PC clock)",
+   "pass": true,
+   "date": "28.12.2026 21:19",
+   "mean_ms": 99.99885535003516
+  }
+ },
+ "NFR-1": {
+  "period": {
+   "measured": "99.995 to 100.005 ms over 17970 ticks (1 µs MCU counter)",
+   "pass": true,
+   "date": "28.12.2026 21:19",
+   "cpu_pct": 1.739321468298109
+  }
+ },
+ "NFR-8": {
+  "run": {
+   "measured": "30 min: 0 resets, 0 missed ticks, 0 of 19799 frames lost",
+   "pass": true,
+   "date": "28.12.2026 21:19",
+   "loss_pct": 0.0
+  }
  }
 }
