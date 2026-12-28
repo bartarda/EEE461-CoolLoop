@@ -26,7 +26,7 @@
 
 | ID | Feature | Target | Measured | Result | Date |
 | --- | --- | --- | --- | --- | --- |
-| X-1 | Learns the connected fan by itself | ≤ 120 s; then speed error ≤ ±3 % | 335 to 1898 rpm learned in 99 s; starts at 11 % duty, keeps turning down to 7 %; mean error at most 0.14 % at 600, 1000, 1500 rpm | Pass | 28.12.2026 |
-| X-2 | Blocked-airflow warning without an airflow sensor | Within 15 s; clears when the path is free |  | to do: block |  |
+| X-1 | Learns the connected fan by itself | ≤ 120 s; then speed error ≤ ±3 % | 375 to 2001 rpm learned in 101 s; starts at 11 % duty, keeps turning down to 7 %; mean error at most 0.25 % at 600, 1000, 1500 rpm | Pass | 28.12.2026 |
+| X-2 | Blocked-airflow warning without an airflow sensor | Within 15 s; clears when the path is free | outlet covered at 1500 rpm: duty +23.1 points; warning at most 10.6 s after covering, cleared 9.2 s after opening (3 trials) | Pass | 28.12.2026 |
 | X-3 | Names the cause of a fan fault | NO 12V, NO FAN and TACH WIRE told apart within 10 s |  | to do: 12v, fan, tach |  |
 | X-4 | Backup temperature sensor inside the MCU | AUTO continues after the alarm is acknowledged; within ±3 °C |  | to do: backup |  |

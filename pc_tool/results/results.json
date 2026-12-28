@@ -1,19 +1,47 @@
 {
  "X-1": {
   "learn": {
-   "measured": "335 to 1898 rpm learned in 99 s; starts at 11 % duty, keeps turning down to 7 %",
+   "measured": "375 to 2001 rpm learned in 101 s; starts at 11 % duty, keeps turning down to 7 %",
    "pass": true,
-   "date": "28.12.2026 20:07"
+   "date": "28.12.2026 20:35"
   },
   "hold": {
-   "measured": "mean error at most 0.14 % at 600, 1000, 1500 rpm",
+   "measured": "mean error at most 0.25 % at 600, 1000, 1500 rpm",
    "pass": true,
-   "date": "28.12.2026 20:08",
+   "date": "28.12.2026 20:35",
    "errors": {
-    "600": -0.06458333333334092,
-    "1000": 0.0024999999999977263,
-    "1500": 0.13500000000000606
+    "600": 0.02499999999999621,
+    "1000": -0.033749999999997726,
+    "1500": 0.24750000000000608
    }
+  }
+ },
+ "sensor_check": {
+  "shift_c": 0.0,
+  "spread_c": 0.17,
+  "rows": [
+   [
+    241.29,
+    20.9,
+    0.17
+   ],
+   [
+    241.29,
+    23.4,
+    0.14
+   ]
+  ],
+  "date": "28.12.2026 20:26"
+ },
+ "X-2": {
+  "block": {
+   "measured": "outlet covered at 1500 rpm: duty +23.1 points; warning at most 10.6 s after covering, cleared 9.2 s after opening (3 trials)",
+   "pass": true,
+   "date": "28.12.2026 20:40",
+   "limits": [
+    11.568124999999995,
+    100
+   ]
   }
  }
 }
