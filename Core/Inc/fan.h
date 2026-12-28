@@ -9,6 +9,7 @@ void     fan_set_permille(uint16_t pm);/* 0-1000; %0.1 adım, PI için */
 uint8_t  fan_duty(void);              /* son verilen duty, % */
 uint16_t fan_permille(void);          /* son verilen duty, binde */
 uint32_t fan_rpm(void);               /* ölçülen hız; 1 s darbe gelmezse 0 */
+void     fan_forget(void);            /* eski darbeleri unut: hız, yeni bir tam tur ölçülene kadar 0 */
 uint32_t fan_us_since_pulse(void);    /* son tach darbesinden beri geçen süre, µs */
 
 #endif

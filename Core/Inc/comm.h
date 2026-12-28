@@ -3,7 +3,7 @@
 
 #include "main.h"
 
-#define FW_VERSION  0x0101u            /* v1.1 */
+#define FW_VERSION  0x0102u            /* v1.1.1 */
 
 void comm_init(void);
 void comm_print(const char *fmt, ...); /* okunur satır, gönderilene kadar bekler (açılışta) */

@@ -96,4 +96,11 @@ uint32_t fan_rpm(void)
   return (US_PER_MIN + us / 2u) / us;
 }
 
+void fan_forget(void)
+{
+  __disable_irq();
+  n_edge = 0; n_rev = 0;
+  __enable_irq();
+}
+
 uint32_t fan_us_since_pulse(void) { return micros() - t_last; }

@@ -24,6 +24,7 @@ typedef struct {
   double   zero_rpm;         /* bazı fanlar duty %5'in altındayken bu hıza çıkar */
   uint8_t  rotor_blocked;
   uint8_t  fan_power;        /* 12 V var mı */
+  double   restart_s;        /* kapatılan fanın motoru yeniden açılınca bu kadar bekler; kapalıyken tach susar (28.12 kaydı) */
   double   fan_tau_s;        /* fanın zaman sabiti */
   double   fan_gain;         /* 1 = ölçülen fan; 0.85 = %15 zayıf */
   uint8_t  lcd_connected;

@@ -165,8 +165,10 @@ class Bench:
         self.ready()
         self.ok(self.link.mode(1), "MANUAL")
         self.ok(self.link.rpm(rpm), "Hedef")
-        self.need(lambda r: r["target_rpm"] and abs(r["measured_rpm"] - rpm) <= 0.03 * rpm, 25,
-                  f"Fan {rpm} rpm'e oturmadı.", hold=20)
+        if not self.until(lambda r: r["target_rpm"] and abs(r["measured_rpm"] - rpm) <= 0.03 * rpm, 25, hold=20):
+            r = self.rec.last
+            raise Stop(f"Fan {rpm} rpm'e oturmadı: durum {r('state')}, hedef {r('target_rpm')}, hız {r('measured_rpm')} rpm, "
+                       f"duty %{r('duty_pct')}, arıza {self.faults()}.")
 
     def duty(self, pct, seconds):
         self.ready()

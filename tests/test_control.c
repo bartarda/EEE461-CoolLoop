@@ -62,6 +62,25 @@ static void stall(void)                         /* sınır 2 s */
   }
 }
 
+static void restart_while_coasting(void)       /* 28.12: öğrenmeden 1 s sonra 600 rpm istenince yanlış FAN alarmı */
+{
+  double tau[] = { 0.7, 2.5, 4.0 }, wait[] = { 0, 0.5, 0.7 };
+  int before[] = { 270, 600, 1500 };
+  for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) for (int k = 0; k < 3; k++) {
+    sim_init(); fan_init(); control_reset();
+    W.fan_tau_s = tau[i]; W.restart_s = wait[j];
+    hold(before[k], 15);
+    for (int ms = 1; ms <= 30; ms++) {
+      hold(0, ms / 10.0);
+      int bad = 0;
+      for (int n = 0; n < 60; n++) { hold(600, 0.1); bad |= control_fan_fault(); }
+      CHECK(!bad, "tau %.1f, bekleme %.1f: %d rpm'den %.1f s kapali kalinca yanlis ariza", tau[i], wait[j], before[k], ms / 10.0);
+    }
+    hold(600, 15);
+    NEAR(sim_rpm, 600, 12, "yeniden kalkinca hiz");
+  }
+}
+
 static void never_starts(void)                  /* adaptör takılı değil */
 {
   sim_init(); W.fan_power = 0; fan_init();
@@ -97,7 +116,7 @@ static void full_speed(void)
 int main(void)
 {
   puts("control");
-  RUN(speed_regulation); RUN(stall); RUN(never_starts); RUN(open_loop); RUN(full_speed);
+  RUN(speed_regulation); RUN(stall); RUN(restart_while_coasting); RUN(never_starts); RUN(open_loop); RUN(full_speed);
   return total_failed;
 }
 #endif

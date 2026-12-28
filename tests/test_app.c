@@ -188,7 +188,7 @@ static void no_12v_at_power_up(void)
   boot_without_12v(); sim_run(4000);
   STATE(ST_FAULT);
   SCREEN(1, "ERR: FAN");
-  W.fan_power = 1; sim_run(2000);
+  W.fan_power = 1; sim_run(3000);   /* kalkış + 1.2 s kesintisiz darbe; FR-7 sınırı 5 s */
   CHECK(fsm_state() != ST_FAULT, "adaptor takilinca duzelmedi");
 }
 

@@ -112,11 +112,15 @@ static void advance(double us)
       if (want < W.floor_rpm) want = W.floor_rpm;
     }
     sim_rpm += (want - sim_rpm) * dt / (W.fan_tau_s * 1e6);
-    if (W.rotor_blocked) sim_rpm = 0;
+    static double t_on;
+    if (duty < 5) t_on = sim_us + W.restart_s * 1e6;
+    int asleep = W.restart_s > 0 && sim_us < t_on && W.floor_rpm <= 0 && W.zero_rpm <= 0;
+    if (asleep && want > 0) sim_rpm -= want * dt / (W.fan_tau_s * 1e6);
+    if (W.rotor_blocked || sim_rpm < 0) sim_rpm = 0;
     double step = sim_rpm / 60.0 * 2.0 * dt / 1e6;
     if (pos + step >= 1.0) {
       double t = t0 + dt * (1.0 - pos) / step;
-      int alive = !W.tach_open && !W.fan_unplugged && W.fan_power;   /* elektriksiz fan tach vermez */
+      int alive = !W.tach_open && !W.fan_unplugged && W.fan_power && !asleep;   /* elektriksiz fan tach vermez */
       if (alive) { TIM2->CCR3 = (uint32_t)(uint64_t)t; tach_pending = 1; }
       static double t_edge;
       if (W.probe == 2 && alive) probe_edge(t - t_edge, (t - t_edge) / 2);
@@ -362,7 +366,7 @@ void sim_turn(int counts) { TIM1->CNT = (uint16_t)(TIM1->CNT + (uint32_t)counts)
 void sim_init(void)
 {
   W = (sim_world_t){ .temp_c = 24, .vdda_mv = 3300, .fan_power = 1, .fan_tau_s = 1.2, .fan_gain = 1, .lcd_connected = 1,
-                     .key = 1, .blue = 1, .wdg_timeout_ms = 1000, .air_rpm = 1, .air_ma = 1, .chip_c = 31, .idle_ma = 5, .fan_top = 2030 };
+                     .key = 1, .blue = 1, .wdg_timeout_ms = 1000, .air_rpm = 1, .air_ma = 1, .chip_c = 31, .idle_ma = 5, .fan_top = 2030, .restart_s = 0.7 };
   memset(sim_flash, 0xFF, sizeof sim_flash);
   RCC->CSR = RCC_CSR_PORRSTF | RCC_CSR_PINRSTF;
   srand(1);

@@ -1,0 +1,19 @@
+{
+ "X-1": {
+  "learn": {
+   "measured": "335 to 1898 rpm learned in 99 s; starts at 11 % duty, keeps turning down to 7 %",
+   "pass": true,
+   "date": "28.12.2026 20:07"
+  },
+  "hold": {
+   "measured": "mean error at most 0.14 % at 600, 1000, 1500 rpm",
+   "pass": true,
+   "date": "28.12.2026 20:08",
+   "errors": {
+    "600": -0.06458333333334092,
+    "1000": 0.0024999999999977263,
+    "1500": 0.13500000000000606
+   }
+  }
+ }
+}

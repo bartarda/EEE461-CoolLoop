@@ -5,7 +5,7 @@
 
 /* Süreler kontrol tick'i (100 ms) cinsinden */
 #define MIN_WAIT     20u               /* her noktada en az 2 s */
-#define MAX_WAIT     80u               /* oturmazsa en çok 8 s bekle */
+#define MAX_WAIT     120u              /* oturmazsa en çok 12 s bekle */
 #define SPIN_LIMIT   40u               /* %100'de 4 s içinde dönmezse fan yok */
 #define AVERAGE      10u               /* 1 s ortalama */
 #define STOP_WAIT    20u
@@ -74,7 +74,7 @@ static void step_points(uint32_t rpm)
       return;
     }
     uint32_t d = rpm > second_ago ? rpm - second_ago : second_ago - rpm;
-    if (d > 5u + rpm / 100u && t < MAX_WAIT) return;                     /* henüz oturmadı */
+    if (d > 3u + rpm / 200u && t < MAX_WAIT) return;                     /* henüz oturmadı */
   }
   sum_rpm += rpm;
   sum_ma  += power_ma();

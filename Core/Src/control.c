@@ -10,13 +10,15 @@
 #define SLEW_RPM     30.0f      /* 100 ms'de en çok 30 rpm: 300 rpm/s */
 #define KICK_MIN     30.0f
 #define OPEN_CHECK_PM 200       /* açık çevrimde takılma yalnız >= %20 duty'de aranır */
-#define SPIN_RPM     150.0f     /* bunun altı "dönüyor" sayılmaz: duran fanın son darbesi 1 s daha hız gösterir */
+#define SPIN_TICKS   12u        /* darbeler 1.2 s kesilmeden gelince "dönüyor": son darbe 1 s daha hız gösterir */
 #define START_TICKS  25u        /* 2.5 s içinde kalkmazsa arıza (açılış testi 3 s sürer) */
 
 static float   ref;             /* yumuşatılmış hedef, rpm */
 static float   integ;           /* integral, % duty */
 static uint8_t spinning;        /* fan bu çalıştırmada döndü mü */
-static uint8_t start_cnt;       /* kalkış için beklenen tick */
+static uint8_t start_cnt;       /* kalkış için darbesiz beklenen tick */
+static uint8_t alive;           /* art arda hız ölçülen tick */
+static uint8_t running;         /* 0 = fan kapalıydı, bu tick'te açılıyor */
 static uint8_t fault;
 static uint16_t detect_ms;      /* arızanın ne kadar sürede algılandığı */
 static float   kp = KP_DEFAULT, ki = KI_DEFAULT;
@@ -43,26 +45,34 @@ static void set_duty(float pct) { fan_set_permille((uint16_t)(pct * 10.0f + 0.5f
 
 void control_step(int target_rpm, uint8_t full_speed)
 {
-  float n = (float)fan_rpm();
-
   if (target_rpm <= 0) {                          /* fan kapalı */
-    ref = 0; integ = 0; spinning = 0; start_cnt = 0; fault = 0;
+    ref = 0; integ = 0; spinning = 0; start_cnt = 0; fault = 0; alive = 0; running = 0;
     fan_set_permille(0);
     return;
   }
 
+  /* Fan kapatılınca tach hemen susabiliyor ve son hız 1 s daha okunuyor (28.12 kaydı). Yeniden
+     açarken o eski değer "dönüyor" sayılmasın: hız yeni darbelerle ölçülsün. */
+  if (!running) { running = 1; fan_forget(); }
+  float n = (float)fan_rpm();
+
   if (open_pm >= 0 && !full_speed) {              /* PC'den sabit duty: PI devre dışı */
     ref = 0; integ = 0;
-    if (open_pm < OPEN_CHECK_PM) { spinning = 0; start_cnt = 0; fault = 0; }
+    if (open_pm < OPEN_CHECK_PM) { spinning = 0; start_cnt = 0; fault = 0; alive = 0; }
     fan_set_permille((uint16_t)open_pm);
     if (open_pm < OPEN_CHECK_PM) return;          /* düşük duty'de fanın durması normal */
   }
 
   /* Takılma: dönüyorken darbeler kesildi (fan_rpm 1 s sonra 0 olur) ya da hiç kalkmadı */
-  if (n >= SPIN_RPM || (n > 0 && spinning)) { spinning = 1; start_cnt = 0; fault = 0; }
-  else if (spinning) set_fault();
-  else if (start_cnt < START_TICKS) start_cnt++;
-  else set_fault();
+  if (n > 0) {
+    if (alive < SPIN_TICKS) alive++;
+    if (alive >= SPIN_TICKS) { spinning = 1; start_cnt = 0; fault = 0; }
+  }
+  else {
+    alive = 0;
+    if (spinning || start_cnt >= START_TICKS) set_fault();
+    else start_cnt++;
+  }
 
   if (full_speed) {                               /* açılış testi ve FAULT: PI devre dışı */
     ref = n; integ = 0;
@@ -70,7 +80,7 @@ void control_step(int target_rpm, uint8_t full_speed)
     return;
   }
   if (open_pm >= 0) return;
-  if (!spinning || n <= 0) {                      /* kalkış */
+  if (n <= 0) {                                   /* kalkış */
     ref = 0; integ = 0;
     set_duty(fault ? 100.0f : duty_kick());       /* takıldıysa hemen tam güç */
     return;
@@ -97,7 +107,7 @@ void control_step(int target_rpm, uint8_t full_speed)
   set_duty(u);
 }
 
-void control_reset(void) { ref = 0; integ = 0; spinning = 0; start_cnt = 0; fault = 0; open_pm = -1; }
+void control_reset(void) { ref = 0; integ = 0; spinning = 0; start_cnt = 0; fault = 0; alive = 0; running = 0; open_pm = -1; }
 void control_set_gains(float new_kp, float new_ki) { kp = new_kp; ki = new_ki; integ = 0; }
 void control_open_loop(int permille)               { open_pm = permille; }
 uint8_t  control_is_open_loop(void)               { return open_pm >= 0; }
