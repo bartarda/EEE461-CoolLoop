@@ -10,12 +10,13 @@ interface. A Python tool on the PC plots, logs, sends commands and runs the requ
 
 Beyond holding a speed, the controller learns the connected fan and diagnoses its own faults:
 
-- **Self-calibration.** Hold the blue button for 2 s (or press *Learn fan* on the PC). In about a minute the board measures
+- **Self-calibration.** Hold the blue button for 2 s (or press *Learn fan* on the PC). In about 100 seconds the board measures
   speed and current at eight duty values and finds the lowest duty at which the fan keeps turning and starts. The result is
   stored in flash and replaces the feed-forward table.
 - **Blocked airflow without an airflow sensor.** At a given speed, the needed duty and current depend on the air path. The
   board compares both with the learned values and warns when either stays off by more than the limit for 3 s.
 - **Cause of a fan fault.** Supply voltage, current and speed together tell `NO 12V`, `NO FAN`, `TACH WIRE` and `JAMMED` apart.
+  This needs the optional current module and is not tested on the board yet.
 - **Backup temperature sensor.** While the LM35 works, the board learns its offset to the sensor inside the MCU. If the LM35
   fails, the alarm sounds and the fan runs at full speed; pressing the knob continues in AUTO on the internal sensor
   (shown as `*` on the LCD).
@@ -48,7 +49,7 @@ While the MCU is in reset, the fan's own pull-up on the PWM line keeps it at ful
 | Temperature | A0 | PA0, ADC1_IN0 (TIM3 trigger, DMA2 Stream 0) | LM35 OUT, 100 kΩ to GND |
 | Fan PWM, 25 kHz | D10 | PB6, TIM4_CH1, open-drain | fan pin 4 |
 | Fan tachometer | D6 | PB10, TIM2_CH3 capture, 1 MHz | fan pin 3, 10 kΩ to 3.3 V |
-| Encoder A, B, button | D7, D8, D2 | PA8, PA9 (TIM1 encoder mode), PA10 | encoder S1, S2, Key |
+| Encoder A, B, button | D7, D8, D2 | PA8, PA9 (TIM1 encoder mode), PA10 | encoder S2, S1, Key |
 | LCD | D15, D14 | PB8 SCL, PB9 SDA, I2C1, 100 kHz | PCF8574 backpack, address 0x27 |
 | Fan supply monitor (optional) | D15, D14 | same I2C bus | INA219, INA226 or INA3221 module, address 0x40, 0.1 Ω shunt, 5 V supply |
 | Buzzer (passive) | D9 | PC7, TIM3_CH2, 1 kHz | buzzer I/O |

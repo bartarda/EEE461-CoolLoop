@@ -110,5 +110,50 @@
    "date": "28.12.2026 21:19",
    "loss_pct": 0.0
   }
+ },
+ "FR-8": {
+  "lcd": {
+   "measured": "LCD refresh 5.0 Hz (firmware counter)",
+   "pass": true,
+   "date": "28.12.2026 21:31"
+  },
+  "encoder": {
+   "measured": "10 detents changed the target by 500 rpm; limits 500 and 1700 rpm; display matches telemetry",
+   "pass": true,
+   "date": "28.12.2026 21:32"
+  }
+ },
+ "FR-7": {
+  "stall": {
+   "measured": "alarm at most 1.08 s after the last tachometer pulse, 100 % duty; normal operation at most 1.3 s after the pulses returned (3 trials)",
+   "pass": true,
+   "date": "28.12.2026 21:31"
+  }
+ },
+ "NFR-2": {
+  "latency": {
+   "measured": "at most 52.6 ms over 10 presses (firmware time stamps, from the last sample before the press to the end of the LCD write)",
+   "pass": true,
+   "date": "28.12.2026 21:33"
+  }
+ },
+ "NFR-7": {
+  "reset": {
+   "measured": "1841 rpm measured right after a 6.2 s reset, from 600 rpm",
+   "pass": true,
+   "date": "28.12.2026 21:33"
+  },
+  "watchdog": {
+   "measured": "normal operation 4.1 s after a forced hang, reset cause: watchdog",
+   "pass": true,
+   "date": "28.12.2026 21:33"
+  }
+ },
+ "X-4": {
+  "backup": {
+   "measured": "AUTO continued on the MCU sensor at 24.3 °C; LM35 read 24.0 °C before and 24.0 °C after",
+   "pass": true,
+   "date": "28.12.2026 22:02"
+  }
  }
 }

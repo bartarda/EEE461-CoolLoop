@@ -3,7 +3,7 @@
 CORE    := ../Core
 CC      ?= gcc
 CFLAGS  := -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=undefined \
-           -Istub -I$(CORE)/Inc -I.
+           -D_GNU_SOURCE= -D__MAIN_H -include stub/main.h -Istub -I$(CORE)/Inc -I.
 MODULES := alarm app comm control curve diag fan fsm lcd learn power probe proto supervisor temp
 OBJS    := $(MODULES:%=build/%.o) build/sim.o
 TESTS   := temp fan control fsm proto lcd app health
